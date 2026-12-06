@@ -48,10 +48,29 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - uses: android-actions/setup-android@v3      # SDK command-line tools + accepts licences
-
-      - name: Install SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Android SDK (the runner already has one; install what is missing, keep a log)
+        run: |
+          set -o pipefail
+          {
+            ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            export ANDROID_HOME
+            echo "ANDROID_HOME=$ANDROID_HOME"; java -version 2>&1 | head -n 1; df -h / | tail -n 1
+            find "$ANDROID_HOME" -maxdepth 1 2>&1 | head -n 20
+            find "$ANDROID_HOME/cmdline-tools" -maxdepth 1 2>&1 | head -n 5
+            SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$SM" ]; then
+              echo "sdkmanager not found - downloading the command-line tools"
+              mkdir -p "$ANDROID_HOME/cmdline-tools"
+              curl -fL --retry 3 -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+              unzip -q -o /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+              rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+              mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            fi
+            yes | "$SM" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
+            "$SM" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+            echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          } 2>&1 | tee "$GITHUB_WORKSPACE/sdk.log"
 
       - name: Static checks (no Android SDK needed; catches e.g. unclosed comments before the long build)
         working-directory: ${{ steps.src.outputs.dir }}
@@ -77,6 +96,10 @@ jobs:
         continue-on-error: true                      # annotations are a convenience, never a reason to fail the job
         working-directory: ${{ steps.src.outputs.dir }}
         run: |
+          if [ -f "$GITHUB_WORKSPACE/sdk.log" ] && [ ! -f build.log ]; then
+            sdk=$(tail -n 30 "$GITHUB_WORKSPACE/sdk.log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"} {print}')
+            if [ -n "$sdk" ]; then echo "::error title=Android SDK step::${sdk}"; fi
+          fi
           if [ -f static.log ]; then
             grep -E '^PROBLEM' static.log | sed -e 's/%/%25/g' | head -n 10 | while IFS= read -r l; do echo "::error title=Static check::${l}"; done
           fi
@@ -114,6 +137,7 @@ jobs:
           prerelease: true
           body: Logs of the latest run of ${{ inputs.zip }} (commit ${{ github.sha }}).
           files: |
+            sdk.log
             ${{ steps.src.outputs.dir }}/static.log
             ${{ steps.src.outputs.dir }}/build.log
             ${{ steps.src.outputs.dir }}/test.log
