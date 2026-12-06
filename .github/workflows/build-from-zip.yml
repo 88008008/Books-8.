@@ -91,8 +91,8 @@ jobs:
           set -o pipefail
           ./gradlew :app:testDebugUnitTest --stacktrace 2>&1 | tee test.log
 
-      - name: Turn failures into annotations (readable without downloading any log)
-        if: always()
+      - name: Turn failures into annotations (only when something failed; readable without downloading any log)
+        if: failure()
         continue-on-error: true                      # annotations are a convenience, never a reason to fail the job
         working-directory: ${{ steps.src.outputs.dir }}
         run: |
@@ -104,7 +104,7 @@ jobs:
             grep -E '^PROBLEM' static.log | sed -e 's/%/%25/g' | head -n 10 | while IFS= read -r l; do echo "::error title=Static check::${l}"; done
           fi
           if [ -f build.log ]; then
-            grep -E '^e: ' build.log | sed -e 's#^e: file://##' -e 's/%/%25/g' | head -n 10 | while IFS= read -r l; do echo "::error title=Kotlin compile error::${l}"; done
+            grep -E '^e: ' build.log | grep -v 'The daemon has terminated' | sed -e 's#^e: file://##' -e 's/%/%25/g' | head -n 10 | while IFS= read -r l; do echo "::error title=Kotlin compile error::${l}"; done
             why=$(awk '/\* What went wrong:/{f=1} f{print} /\* Try:/{if(f) exit}' build.log | head -n 40 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN{ORS="%0A"} {print}')
             if [ -n "$why" ]; then echo "::error title=Gradle - what went wrong::${why}"; fi
           fi
